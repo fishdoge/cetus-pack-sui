@@ -35,6 +35,35 @@ const fetchGraphQL = async (query: string, variables: any = {}) => {
   }
 };
 
+const COIN_IDNTIFIER_TOLAL_BALANCE_QUERY = `
+  query getCoinsWithPagination($owner: SuiAddress!, $type: String = "0x2::sui::SUI") {
+    address(address: $owner) {
+      address
+      balance(type: $type) {
+        totalBalance
+      }
+    }
+  }
+`;
+
+const COIN_IDENTIFIER_WITH_CURSOR_QUERY = `
+  query getCoinsWithPagination($owner: SuiAddress!, $first: Int, $cursor: String, $type: String = "0x2::sui::SUI") {
+    address(address: $owner) {
+      address
+      coins(first: $first, after: $cursor, type: $type) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          coinBalance
+          address
+        }
+      }
+    }
+  }
+`;
+
 const LIST_PACKAGE_CONTENTS_QUERY = `
 	query listPackageContents(
 		$packageId: SuiAddress!
@@ -83,7 +112,7 @@ export default function SuiComponent() {
   const [totalBalance, setTotalBalance] = useState<string | null>(null);
   const [coins, setCoins] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [err, setError] = useState<string | null>(null);
   const [showModules, setShowModules] = useState(true);
   const [showFunctions, setShowFunctions] = useState(true);
   const [showParameters, setShowParameters] = useState(true);
@@ -107,20 +136,12 @@ export default function SuiComponent() {
 
   // Function to get total balance
   const getCoinIdentifier3 = async () => {
-    const query = `
-      query getCoinsWithPagination($owner: SuiAddress!, $type: String = "0x2::sui::SUI") {
-        address(address: $owner) {
-          address
-          balance(type: $type) {
-            totalBalance
-          }
-        }
-      }
-    `;
-    const result = await fetchGraphQL(query, {
+
+    const variables = {
       owner: "0x25e6a21d3c032479b67448c44f817217791da22d12f4539264df2c884ac4301e",
       type: "0x0588cff9a50e0eaf4cd50d337c1a36570bc1517793fd3303e1513e8ad4d2aa96::usdt::USDT",
-    });
+    }
+    const result = await fetchGraphQL(COIN_IDNTIFIER_TOLAL_BALANCE_QUERY, variables);
     const totalBalance = result.data?.address?.balance?.totalBalance;
     return totalBalance ? totalBalance.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',') : 'N/A';
   };
@@ -132,32 +153,15 @@ export default function SuiComponent() {
     let cursor: string | null = null;
     const RETRY_DELAY_MS = 500; // Delay in milliseconds between requests
 
-    const query = `
-      query getCoinsWithPagination($owner: SuiAddress!, $first: Int, $cursor: String, $type: String = "0x2::sui::SUI") {
-        address(address: $owner) {
-          address
-          coins(first: $first, after: $cursor, type: $type) {
-            pageInfo {
-              hasNextPage
-              endCursor
-            }
-            nodes {
-              coinBalance
-              address
-            }
-          }
-        }
-      }
-    `;
-
     while (hasNextPage) {
       try {
-        const result = await fetchGraphQL(query, {
+        const variables = {
           owner: "0x25e6a21d3c032479b67448c44f817217791da22d12f4539264df2c884ac4301e",
           type: "0x0588cff9a50e0eaf4cd50d337c1a36570bc1517793fd3303e1513e8ad4d2aa96::usdt::USDT",
           first: 50,
           cursor: cursor,
-        });
+        }
+        const result = await fetchGraphQL(COIN_IDENTIFIER_WITH_CURSOR_QUERY, variables);
 
         // Add a small delay to prevent hitting the rate limit
         await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
@@ -305,10 +309,10 @@ export default function SuiComponent() {
     );
   }
 
-  if (error) {
+  if (err) {
     return (
       <div className="flex justify-center items-center h-full p-4">
-        <p className="text-red-500">Error: {error}</p>
+        <p className="text-red-500">Error: {err}</p>
       </div>
     );
   }
@@ -316,6 +320,69 @@ export default function SuiComponent() {
   return (
     <div className="p-4 space-y-6">
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {/* 新增的程式碼包內容卡片 */}
+        <Card className="col-span-1 md:col-span-2 lg:col-span-3">
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="flex items-center gap-2">
+                <Package className="h-5 w-5" />
+                Package Contents
+              </CardTitle>
+              <Button onClick={handleToggleAll} variant="outline" size="sm">
+                {isEverythingExpanded ? <Minus className="h-4 w-4 mr-2" /> : <Plus className="h-4 w-4 mr-2" />}
+                {isEverythingExpanded ? '全部收合' : '全部展開'}
+              </Button>
+            </div>
+            <CardDescription>根據按鈕開關顯示模組、函式及參數</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="bg-muted p-4 rounded-md text-sm max-h-96 overflow-y-auto space-y-4">
+              {packageContents && packageContents.length > 0 ? (
+                packageContents.map((moduleNode, moduleIndex) => (
+                  <div key={moduleIndex} className="space-y-2">
+                    {showModules && (
+                      <div className="flex items-center justify-between p-2 rounded-md bg-secondary cursor-pointer" onClick={() => toggleModule(moduleNode.name)}>
+                        <h3 className="font-bold text-sm">Module: {moduleNode.name}</h3>
+                        {expandedModules[moduleNode.name] ? <Minus className="h-4 w-4 text-muted-foreground" /> : <Plus className="h-4 w-4 text-muted-foreground" />}
+                      </div>
+                    )}
+                    {expandedModules[moduleNode.name] && moduleNode.functions && moduleNode.functions.nodes.length > 0 ? (
+                      <ul className="list-none space-y-2 ml-4">
+                        {moduleNode.functions.nodes.map((functionNode, functionIndex) => (
+                          <li key={functionIndex} className="space-y-1">
+                            {showFunctions && (
+                              <div className="flex items-center justify-between p-2 rounded-md bg-background cursor-pointer" onClick={() => toggleFunction(functionNode.name)}>
+                                <p className="font-medium text-xs">Function: {functionNode.name}</p>
+                                {expandedFunctions[functionNode.name] ? <Minus className="h-4 w-4 text-muted-foreground" /> : <Plus className="h-4 w-4 text-muted-foreground" />}
+                              </div>
+                            )}
+                            {expandedFunctions[functionNode.name] && functionNode.parameters && functionNode.parameters.length > 0 && showParameters ? (
+                              <div className="bg-background p-2 rounded-md mt-1 ml-4 space-y-1">
+                                <p className="font-medium text-xs">Parameters:</p>
+                                <ul className="list-disc list-inside space-y-1">
+                                  {functionNode.parameters.map((param, paramIndex) => (
+                                    <li key={paramIndex} className="font-mono text-xs text-muted-foreground break-all">
+                                      {formatSignature(param.signature)}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      showModules && <p className="text-gray-500 ml-4">More detail.</p>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p>No package contents found.</p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
         {/* Gas Price Card */}
         <Card>
           <CardHeader>
@@ -378,70 +445,6 @@ export default function SuiComponent() {
             </div>
           </CardContent>
         </Card>
-
-        {/* 新增的程式碼包內容卡片 */}
-        <Card className="col-span-1 md:col-span-2 lg:col-span-3">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2">
-                <Package className="h-5 w-5" />
-                Package Contents
-              </CardTitle>
-              <Button onClick={handleToggleAll} variant="outline" size="sm">
-                {isEverythingExpanded ? <Minus className="h-4 w-4 mr-2" /> : <Plus className="h-4 w-4 mr-2" />}
-                {isEverythingExpanded ? '全部收合' : '全部展開'}
-              </Button>
-            </div>
-            <CardDescription>根據按鈕開關顯示模組、函式及參數</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="bg-muted p-4 rounded-md text-sm max-h-96 overflow-y-auto space-y-4">
-              {packageContents && packageContents.length > 0 ? (
-                packageContents.map((moduleNode, moduleIndex) => (
-                  <div key={moduleIndex} className="space-y-2">
-                    {showModules && (
-                      <div className="flex items-center justify-between p-2 rounded-md bg-secondary cursor-pointer" onClick={() => toggleModule(moduleNode.name)}>
-                        <h3 className="font-bold text-sm">Module: {moduleNode.name}</h3>
-                        {expandedModules[moduleNode.name] ? <Minus className="h-4 w-4 text-muted-foreground" /> : <Plus className="h-4 w-4 text-muted-foreground" />}
-                      </div>
-                    )}
-                    {expandedModules[moduleNode.name] && moduleNode.functions && moduleNode.functions.nodes.length > 0 ? (
-                      <ul className="list-none space-y-2 ml-4">
-                        {moduleNode.functions.nodes.map((functionNode, functionIndex) => (
-                          <li key={functionIndex} className="space-y-1">
-                            {showFunctions && (
-                              <div className="flex items-center justify-between p-2 rounded-md bg-background cursor-pointer" onClick={() => toggleFunction(functionNode.name)}>
-                                <p className="font-medium text-xs">Function: {functionNode.name}</p>
-                                {expandedFunctions[functionNode.name] ? <Minus className="h-4 w-4 text-muted-foreground" /> : <Plus className="h-4 w-4 text-muted-foreground" />}
-                              </div>
-                            )}
-                            {expandedFunctions[functionNode.name] && functionNode.parameters && functionNode.parameters.length > 0 && showParameters ? (
-                              <div className="bg-background p-2 rounded-md mt-1 ml-4 space-y-1">
-                                <p className="font-medium text-xs">Parameters:</p>
-                                <ul className="list-disc list-inside space-y-1">
-                                  {functionNode.parameters.map((param, paramIndex) => (
-                                    <li key={paramIndex} className="font-mono text-xs text-muted-foreground break-all">
-                                      {formatSignature(param.signature)}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      showModules && <p className="text-gray-500 ml-4">No functions found.</p>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <p>No package contents found.</p>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
       </div>
     </div>
   );
